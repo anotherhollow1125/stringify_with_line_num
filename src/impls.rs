@@ -6,9 +6,12 @@ pub fn stringify_with_line_num(name: Ident, input: TokenStream) -> syn::Result<T
     let padding_num = end_line.to_string().chars().count().max(4); // `xxxx| ` の `xxxx` 部分の幅
 
     let mut current_line = input.span().unwrap().line();
-    let mut res = format!("{current_line: >padding_num$}| ");
+    let mut res = format!("{current_line: >padding_num$}| "); // 最初の行数表示
     let mut current_col = 1;
 
+    // Spanそれ自体を取りまわすと
+    // Groupのdelimiter周りで意図通りにいかない
+    // そのため柔軟に情報を指定可能な構造体を利用
     #[derive(Debug)]
     struct TokenInfo {
         str: String,
@@ -17,24 +20,30 @@ pub fn stringify_with_line_num(name: Ident, input: TokenStream) -> syn::Result<T
         end_col: usize,
     }
 
+    // トークンツリーがグループの場合に容易に呼び出せるよう、
+    // 文字列への結果の挿入はクロージャとして切り出す
     let mut add_tt = |token: TokenInfo| {
         // dbg!(&token); // extra-traits featureを有効にしておくとデバッグ可能
 
         // 行が変わったら改行と行番号を追加
         if current_line < token.line {
             for i in (current_line + 1)..=token.line {
+                // パディングしてくれる書き方
                 res.push_str(&format!("\n{i: >padding_num$}| "));
             }
+            // 行・列を更新
             current_line = token.line;
             current_col = 1;
         }
 
+        // 先頭のインデント等が適切になるよう間隙に空白を追加
         res.push_str(
             " ".repeat(token.start_col.saturating_sub(current_col))
                 .as_str(),
         );
         res.push_str(&token.str);
 
+        // 列を更新
         current_col = token.end_col;
     };
 
@@ -53,6 +62,12 @@ pub fn stringify_with_line_num(name: Ident, input: TokenStream) -> syn::Result<T
                     add_tt(token);
                 }
                 TokenTree::Group(group) => {
+                    // グループの場合
+                    // - かっこの始め
+                    // - 再帰処理
+                    // - かっこの終わり
+                    // の順で追加処理を行う
+
                     let span = group.span().unwrap();
                     let open_token = TokenInfo {
                         str: delim_start(group.delimiter()).to_string(),
@@ -85,6 +100,7 @@ pub fn stringify_with_line_num(name: Ident, input: TokenStream) -> syn::Result<T
     })
 }
 
+/// かっこの始め
 fn delim_start(d: Delimiter) -> &'static str {
     match d {
         Delimiter::Parenthesis => "(",
@@ -94,6 +110,7 @@ fn delim_start(d: Delimiter) -> &'static str {
     }
 }
 
+/// かっこの終わり
 fn delim_end(d: Delimiter) -> &'static str {
     match d {
         Delimiter::Parenthesis => ")",
